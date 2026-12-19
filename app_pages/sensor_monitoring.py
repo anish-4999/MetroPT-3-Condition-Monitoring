@@ -5,7 +5,7 @@ import plotly.graph_objects as go
 @st.cache_data
 def load_data():
     df = pd.read_csv(
-        "metropt+3+dataset/MetroPT3(AirCompressor).csv"
+        "MetroPT3(AirCompressor).csv.gz"
     )
     return df
 
