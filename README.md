@@ -1,5 +1,8 @@
 # MetroPT-3 Compressor Anomaly Monitoring
 
+## Live Dashboard
+[Open the MetroPT-3 Interactive Dashboard](https://metropt-3-condition-monitoring-gatakeq6n68kog9gqzbw3z.streamlit.app/)
+
 A Streamlit application for **batch anomaly detection and condition monitoring** of a MetroPT-3 air-compressor sensor time series. The application converts raw sensor readings into five-minute feature windows, scores each window with a Robust Statistical Baseline and a reconstruction-based Autoencoder, and combines their persistent anomaly signals into a hybrid warning.
 
 > **Scope — read this first:** this project is an *anomaly-based condition-monitoring prototype*. It is **not a supervised failure-prediction model**. A warning of `1` means that persistent behaviour outside the learned healthy reference was detected. It does not mean that a compressor failure has occurred or will occur, and the application does not output failure probabilities, time-to-failure, or remaining useful life (RUL).
