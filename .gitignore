@@ -1,0 +1,25 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.DS_Store
+
+# Raw dataset
+MetroPT3(AirCompressor).csv
+**/MetroPT3(AirCompressor).csv
+
+# Intermediate model data
+model_data.joblib
+anomaly_data.joblib
+
+# Large intermediate outputs
+final_hybrid_predictions.csv
+hybrid_warning_results.csv
+hybrid_test_window_predictions.csv
+
+# Secrets
+.streamlit/secrets.toml
+.env
