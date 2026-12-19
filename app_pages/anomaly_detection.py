@@ -5,14 +5,33 @@ import numpy as np
 import matplotlib.pyplot as plt
 import joblib
 import hashlib
-import io
+import gc
 from pathlib import Path
 
-from feature_pipeline import build_features
+from feature_pipeline import build_features, REQUIRED_RAW_COLUMNS
 from model_pipeline import predict_hybrid
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
+
+
+def get_upload_hash(uploaded_file):
+
+    hasher = hashlib.sha256()
+
+    uploaded_file.seek(0)
+
+    while True:
+        chunk = uploaded_file.read(8 * 1024 * 1024)
+
+        if not chunk:
+            break
+
+        hasher.update(chunk)
+
+    uploaded_file.seek(0)
+
+    return hasher.hexdigest()
 
 
 def build_alarm_episodes(predictions):
@@ -30,10 +49,7 @@ def build_alarm_episodes(predictions):
     if predictions.empty:
         return pd.DataFrame(columns=columns)
 
-    data = predictions.sort_index().copy()
-
-    if not isinstance(data.index, pd.DatetimeIndex):
-        raise ValueError("Predictions must have a DatetimeIndex.")
+    data = predictions.sort_index()
 
     warning = data["Hybrid_Warning"].fillna(0).astype(int).eq(1)
 
@@ -57,10 +73,7 @@ def build_alarm_episodes(predictions):
     if warning_data.empty:
         return pd.DataFrame(columns=columns)
 
-    warning_data["Episode_ID"] = (
-        episode_id.loc[warning].values
-    )
-
+    warning_data["Episode_ID"] = episode_id.loc[warning].values
     warning_data["Window_End"] = warning_data.index
 
     episodes = (
@@ -87,6 +100,7 @@ def build_alarm_episodes(predictions):
 
 @st.cache_resource
 def load_bundle():
+
     return joblib.load(
         PROJECT_DIR / "final_model_bundle.joblib"
     )
@@ -98,12 +112,15 @@ st.caption("Robust Statistical Baseline + Autoencoder")
 
 try:
     bundle = load_bundle()
+
 except Exception as e:
+
     st.error(f"Could not load the saved model: {e}")
     st.stop()
 
 
 st.divider()
+
 st.subheader("Analyse New Sensor Data")
 
 st.write(
@@ -113,25 +130,22 @@ st.write(
 
 uploaded_file = st.file_uploader(
     "Upload raw sensor CSV",
-    type=["csv"]
+    type=["csv", "gz"]
 )
 
 
 result_keys = [
     "new_predictions",
-    "new_features",
     "new_episodes",
+    "new_features_preview",
+    "new_features_count",
     "raw_row_count"
 ]
 
 
 if uploaded_file is not None:
 
-    uploaded_bytes = uploaded_file.getvalue()
-
-    upload_hash = hashlib.sha256(
-        uploaded_bytes
-    ).hexdigest()
+    upload_hash = get_upload_hash(uploaded_file)
 
     if st.session_state.get("upload_hash") != upload_hash:
 
@@ -143,17 +157,35 @@ if uploaded_file is not None:
     if st.button("Run Anomaly Detection", type="primary"):
 
         try:
-            raw_data = pd.read_csv(
-                io.BytesIO(uploaded_bytes)
+
+            compression = (
+                "gzip"
+                if uploaded_file.name.lower().endswith(".gz")
+                else None
             )
 
             with st.spinner(
-                "Creating features and detecting anomalies..."
+                "Loading sensor data and generating anomaly scores..."
             ):
+
+                uploaded_file.seek(0)
+
+                raw_data = pd.read_csv(
+                    uploaded_file,
+                    compression=compression,
+                    usecols=REQUIRED_RAW_COLUMNS,
+                    parse_dates=["timestamp"]
+                )
+
+                raw_row_count = len(raw_data)
 
                 new_features = build_features(raw_data)
 
+                del raw_data
+                gc.collect()
+
                 if new_features.empty:
+
                     raise ValueError(
                         "No valid five-minute windows were generated."
                     )
@@ -171,6 +203,7 @@ if uploaded_file is not None:
                 ]
 
                 if missing_columns or extra_columns:
+
                     raise ValueError(
                         f"Feature mismatch. Missing: {missing_columns}. "
                         f"Extra: {extra_columns}."
@@ -178,22 +211,46 @@ if uploaded_file is not None:
 
                 new_features = new_features[expected_columns]
 
+                new_features_count = len(new_features)
+
+                new_features_preview = new_features.tail(10).copy()
+
                 new_predictions = predict_hybrid(
                     new_features,
                     bundle
                 )
+
+                del new_features
+                gc.collect()
 
                 new_episodes = build_alarm_episodes(
                     new_predictions
                 )
 
             st.session_state["new_predictions"] = new_predictions
-            st.session_state["new_features"] = new_features
             st.session_state["new_episodes"] = new_episodes
-            st.session_state["raw_row_count"] = len(raw_data)
+            st.session_state["new_features_preview"] = new_features_preview
+            st.session_state["new_features_count"] = new_features_count
+            st.session_state["raw_row_count"] = raw_row_count
+
+            del new_features_preview
+            del new_predictions
+            del new_episodes
+
+            gc.collect()
 
             st.success(
                 "Anomaly detection completed successfully!"
+            )
+
+        except MemoryError:
+
+            gc.collect()
+
+            st.error(
+                "The dataset exceeded the available memory. "
+                "Try processing a smaller chronological section "
+                "of the sensor data."
             )
 
         except Exception as e:
@@ -217,8 +274,11 @@ if uploaded_file is None:
 if st.session_state.get("new_predictions") is not None:
 
     new_predictions = st.session_state["new_predictions"]
-    new_features = st.session_state["new_features"]
     new_episodes = st.session_state["new_episodes"]
+
+    new_features_preview = st.session_state["new_features_preview"]
+
+    new_features_count = st.session_state["new_features_count"]
 
     st.divider()
     st.subheader("Anomaly Detection Summary")
@@ -232,7 +292,7 @@ if st.session_state.get("new_predictions") is not None:
 
     col2.metric(
         "Valid 5-Minute Windows",
-        f"{len(new_features):,}"
+        f"{new_features_count:,}"
     )
 
     col3.metric(
@@ -251,8 +311,7 @@ if st.session_state.get("new_predictions") is not None:
     )
 
     st.caption(
-        f"The model generated {new_features.shape[1]} features "
-        "for each valid window."
+        "The model generates 50 engineered features per valid window."
     )
 
 
@@ -292,9 +351,10 @@ if st.session_state.get("new_predictions") is not None:
     st.pyplot(fig)
     plt.close(fig)
 
+
     st.caption(
-        "Hourly median is shown for visualisation. "
-        "Anomaly detection is performed on individual five-minute windows."
+        "Hourly median is used only for visualisation. "
+        "Detection operates on individual five-minute windows."
     )
 
 
@@ -334,9 +394,10 @@ if st.session_state.get("new_predictions") is not None:
     st.pyplot(fig)
     plt.close(fig)
 
+
     st.caption(
-        "Hourly median is shown for visualisation. "
-        "The threshold is applied to individual five-minute windows."
+        "The threshold is applied to individual five-minute "
+        "reconstruction errors, not hourly medians."
     )
 
 
@@ -355,10 +416,7 @@ if st.session_state.get("new_predictions") is not None:
         ("Hybrid_Warning", "Final Hybrid Warning")
     ]
 
-    for ax, (column, title) in zip(
-        axes,
-        warning_columns
-    ):
+    for ax, (column, title) in zip(axes, warning_columns):
 
         ax.step(
             new_predictions.index,
@@ -384,15 +442,10 @@ if st.session_state.get("new_predictions") is not None:
     st.divider()
     st.subheader("Detected Alarm Episodes")
 
-    st.write(
-        "Consecutive hybrid warning windows grouped into "
-        "individual alarm episodes."
-    )
-
     st.caption(
-        "A new episode starts when the warning changes from 0 to 1. "
-        "A warning returning to 0 or a data gap exceeding 7.5 minutes "
-        "ends the episode."
+        "An episode begins when the hybrid warning changes from 0 to 1. "
+        "It ends when the warning returns to 0 or a data gap exceeds "
+        "7.5 minutes."
     )
 
     if not new_episodes.empty:
@@ -447,11 +500,11 @@ if st.session_state.get("new_predictions") is not None:
     with st.expander("Preview Engineered Features"):
 
         st.write(
-            "The model received these 50 features:"
+            "The model received these 50 engineered features."
         )
 
         st.dataframe(
-            new_features.tail(10),
+            new_features_preview,
             use_container_width=True
         )
 
@@ -460,3 +513,4 @@ if st.session_state.get("new_predictions") is not None:
         "A hybrid warning indicates persistent abnormal behaviour. "
         "It does not confirm that a compressor failure will occur."
     )
+
