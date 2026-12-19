@@ -504,6 +504,7 @@ KEYS = ["Segment_ID", "Window_ID"]
 
 
 def _mean_true_run_slope(data, state_mask, x_minutes, negative=False):
+
     """Mean linear slope across contiguous True-state runs in each window."""
 
     if not state_mask.any():
@@ -775,11 +776,10 @@ def build_features(
 
     copy_input=True preserves the input dataframe.
 
-    Set copy_input=False in the Streamlit upload path to reuse the loaded
-    dataframe and release its raw columns as soon as the valid-window
-    subset has been made.
+    copy_input=False reuses the loaded dataframe to reduce memory usage.
 
-    Returns one row per valid five-minute window, indexed by Window_End.
+    Returns one row per valid five-minute window,
+    indexed by Window_End.
     """
 
     missing_columns = [
@@ -938,7 +938,7 @@ def build_features(
             "short, too irregular, or contain large timestamp gaps."
         )
 
-    # Activation flags are computed across continuous segments.
+    # Activation flags across continuous segments
 
     loaded_state = (
         (df["COMP"] == 0)
@@ -976,7 +976,7 @@ def build_features(
         & (df["Within_Segment_Gap"] <= 15)
     ).astype("int8")
 
-    # Keep only rows belonging to valid five-minute windows.
+    # Keep only rows from valid windows
 
     row_keys = pd.MultiIndex.from_arrays(
         [df["Segment_ID"], df["Window_ID"]],
@@ -1002,7 +1002,7 @@ def build_features(
         valid_columns
     ].copy()
 
-    # Release the full raw dataframe before rolling calculations.
+    # Release the full raw dataframe
 
     if not copy_input:
         df.drop(columns=list(df.columns), inplace=True)
@@ -1033,6 +1033,8 @@ def build_features(
         Observations="size"
     )
 
+    # Sensor statistics
+
     sensor_features = grouped[SENSOR_COLS].agg(
         ["mean", "std", "min", "max"]
     )
@@ -1042,7 +1044,7 @@ def build_features(
         for sensor, stat in sensor_features.columns
     ]
 
-    # Rolling standard deviation, one sensor at a time.
+    # Rolling standard deviation: one sensor at a time
 
     feature_gap = (
         valid_data.groupby("Segment_ID", sort=False)["timestamp"]
@@ -1120,6 +1122,8 @@ def build_features(
     del window_index
     del last_positions
 
+    # Physical and operational features
+
     physical_features = _calculate_physical_features(
         valid_data,
         window_info
@@ -1132,7 +1136,7 @@ def build_features(
         .join(physical_features)
     )
 
-    # Missingness indicators retain their original meaning.
+    # Missingness indicators
 
     for col in [
         "Avg_Loaded_Duration_Min",

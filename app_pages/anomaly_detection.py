@@ -541,6 +541,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[1]
 
 
 def get_upload_hash(uploaded_file):
+
     """Hash the upload in small reads without creating another full-size copy."""
 
     hasher = hashlib.sha256()
@@ -729,6 +730,8 @@ if uploaded_file is not None:
             )
 
             # Digital signals are binary in the MetroPT-3 dataset.
+            # int8 reduces raw dataset memory usage.
+
             digital_dtypes = {
                 column: "int8"
                 for column in DIGITAL_COLS
@@ -750,7 +753,8 @@ if uploaded_file is not None:
 
                 raw_row_count = len(raw_data)
 
-                # Reuse the uploaded dataframe to reduce extra copies.
+                # Reuse the loaded dataframe to avoid another full copy.
+
                 new_features = build_features(
                     raw_data,
                     copy_input=False
@@ -762,6 +766,7 @@ if uploaded_file is not None:
                 gc.collect()
 
                 if new_features.empty:
+
                     raise ValueError(
                         "No valid five-minute windows were generated."
                     )
